@@ -37,8 +37,8 @@ const BOOKS = {
 
     shadow: {
         name: "The Boy Who Sold His Shadow",
-        amount: 2000,
-        price: "GH¢20",
+        amount: 2200,
+        price: "GH¢22",
         file: "The_Boy_Who_Sold_His_Shadow_Illustrated.pdf"
     },
 

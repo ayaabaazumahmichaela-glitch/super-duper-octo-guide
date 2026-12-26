@@ -71,7 +71,12 @@ const BOOKS = {
         price: "GH¢20",
         file: "The_Empty_Throne_His-Story.pdf"
     },
-
+villageWithoutChildren: {
+    name: "The Village Without Children",
+    amount: 2300,
+    price: "GH¢23",
+    file: "The_Village_Without_Children_His-Story.pdf"
+}
     worldWar2: {
         name: "The History of World War II",
         amount: 2500,

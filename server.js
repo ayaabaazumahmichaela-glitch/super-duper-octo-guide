@@ -51,8 +51,8 @@ const BOOKS = {
 
     nkrumah: {
         name: "The History of Osagyefo Dr. Kwame Nkrumah",
-        amount: 2500,
-        price: "GH¢25",
+        amount: 2800,
+        price: "GH¢28",
         file: "the_history_of_osagyefo_dr_kwame_nkrumah.pdf"
     },
 
@@ -72,8 +72,8 @@ const BOOKS = {
 
     worldWar2: {
         name: "The History of World War II",
-        amount: 2500,
-        price: "GH¢25",
+        amount: 2600,
+        price: "GH¢26",
         file: "The_History_of_World_War_II_His-Story.pdf"
     },
 

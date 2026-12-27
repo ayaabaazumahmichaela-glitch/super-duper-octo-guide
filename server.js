@@ -58,8 +58,8 @@ const BOOKS = {
 
     ghana: {
         name: "The History of Ghana",
-        amount: 2500,
-        price: "GH¢25",
+        amount: 2600,
+        price: "GH¢26",
         file: "the_history_of_ghana.pdf"
     },
 

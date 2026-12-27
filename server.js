@@ -44,8 +44,8 @@ const BOOKS = {
 
     village: {
         name: "The Village That Forgot Its Name",
-        amount: 2000,
-        price: "GH¢20",
+        amount: 2100,
+        price: "GH¢21",
         file: "The_Village_That_Forgot_Its_Name_FINAL.pdf"
     },
 
@@ -65,8 +65,8 @@ const BOOKS = {
 
     emptyThrone: {
         name: "The Empty Throne",
-        amount: 2000,
-        price: "GH¢20",
+        amount: 2300,
+        price: "GH¢23",
         file: "The_Empty_Throne_His-Story.pdf"
     },
 

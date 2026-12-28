@@ -82,8 +82,13 @@ const BOOKS = {
         amount: 2300,
         price: "GH¢23",
         file: "The_Village_Without_Children_His-Story.pdf"
-    }
-
+    },
+ancientEgypt: {
+    name: "The History of Ancient Egypt – Volume One",
+    amount: 3500,
+    price: "GH¢35",
+    file: "The_History_of_Ancient_Egypt_Volume_One.pdf"
+}
 };
 
 

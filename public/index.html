@@ -1331,7 +1331,15 @@ async function buyBook(bookId) {
             document.getElementById("worldWar2Message");
 
 
-    } else {
+    } else if (bookId === "ancientEgypt") {
+
+    emailInput =
+        document.getElementById("ancientEgyptEmail");
+
+    message =
+        document.getElementById("ancientEgyptMessage");
+
+} else {
 
         return;
 

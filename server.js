@@ -1,4 +1,3 @@
-
 const express = require("express");
 const path = require("path");
 
@@ -113,6 +112,23 @@ async function getPublishedBookById(id) {
     return Array.isArray(books) && books.length ? books[0] : null;
 }
 
+/* Find a book by database ID, including unpublished books.
+   This allows a customer who has already paid to finish downloading
+   even if the administrator later unpublishes the book. */
+async function getBookById(id) {
+    const params = new URLSearchParams({
+        select: "id,title,description,price_ghs,pdf_path,cover_path,is_published",
+        id: `eq.${id}`,
+        limit: "1"
+    });
+
+    const books = await supabaseRequest(
+        `/rest/v1/books?${params.toString()}`
+    );
+
+    return Array.isArray(books) && books.length ? books[0] : null;
+}
+
 /* Generate public cover image URLs */
 function getCoverUrl(coverPath) {
     if (!coverPath) return null;
@@ -157,18 +173,8 @@ app.get("/api/books", async (req, res) => {
         });
     }
 });
-        return res.json(catalogue);
 
-    } catch (error) {
-        console.error("Catalogue error:", error);
-
-        return res.status(500).json({
-            error: "Unable to load the book catalogue."
-        });
-    }
-});
-
-/* Initialize Paystack payment */
+/* Initialize Paystack payment using the database book ID */
 app.post("/api/initialize", async (req, res) => {
     try {
         if (!PAYSTACK_SECRET_KEY) {
@@ -177,7 +183,7 @@ app.post("/api/initialize", async (req, res) => {
             });
         }
 
-        const { email, bookId } = req.body;
+        const { email, bookId } = req.body || {};
 
         if (
             typeof email !== "string" ||
@@ -188,13 +194,16 @@ app.post("/api/initialize", async (req, res) => {
             });
         }
 
-        if (!bookId || !BOOK_TITLES[bookId]) {
+        if (
+            typeof bookId !== "string" ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookId)
+        ) {
             return res.status(400).json({
                 error: "Invalid book selected."
             });
         }
 
-        const book = await getPublishedBookByTitle(BOOK_TITLES[bookId]);
+        const book = await getPublishedBookById(bookId);
 
         if (!book || !book.pdf_path || Number(book.price_ghs) <= 0) {
             return res.status(404).json({
@@ -219,7 +228,8 @@ app.post("/api/initialize", async (req, res) => {
                     callback_url: "https://smartbio-books.onrender.com/api/download",
                     metadata: {
                         bookId: book.id,
-                        product: book.title
+                        product: book.title,
+                        bookPricePesewas: amountInPesewas
                     }
                 })
             }
@@ -229,7 +239,6 @@ app.post("/api/initialize", async (req, res) => {
 
         if (!response.ok || !data.status || !data.data) {
             console.error("Paystack initialization error:", data);
-
             return res.status(400).json({
                 error: data.message || "Unable to initialize payment."
             });
@@ -242,7 +251,6 @@ app.post("/api/initialize", async (req, res) => {
 
     } catch (error) {
         console.error("Initialize error:", error);
-
         return res.status(500).json({
             error: "Something went wrong while starting payment."
         });
@@ -297,16 +305,23 @@ app.get("/api/download", async (req, res) => {
             return res.status(400).send("Book information is missing.");
         }
 
-        const book = await getPublishedBookById(bookId);
+        const book = await getBookById(bookId);
 
         if (!book || !book.pdf_path) {
             return res.status(404).send("The purchased book could not be found.");
         }
 
-        /* Confirm that the amount paid matches the current book price */
-        const expectedAmount = Math.round(Number(book.price_ghs) * 100);
+        /* Confirm the amount matches the price recorded in Paystack metadata.
+           Fall back to the current database price for older transactions. */
+        const expectedAmount = Number(
+            transaction.metadata?.bookPricePesewas ||
+            Math.round(Number(book.price_ghs) * 100)
+        );
 
-        if (Number(transaction.amount) !== expectedAmount) {
+        if (
+            !Number.isSafeInteger(expectedAmount) ||
+            Number(transaction.amount) !== expectedAmount
+        ) {
             return res.status(400).send(
                 "Payment amount does not match the book price."
             );
@@ -363,481 +378,4 @@ app.get("/api/download", async (req, res) => {
             "Something went wrong while processing your download."
         );
     }
-});
-
-/* =========================================
-   HIS-STORY ADMINISTRATOR API
-========================================= */
-
-async function verifyAdmin(req, res, next) {
-    try {
-        const authorization = req.headers.authorization || "";
-        const token = authorization.startsWith("Bearer ")
-            ? authorization.slice(7)
-            : "";
-
-        if (!token) {
-            return res.status(401).json({ error: "Please sign in first." });
-        }
-
-        const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-            headers: {
-                apikey: SUPABASE_SECRET_KEY,
-                Authorization: `Bearer ${token}`
-            }
-        });
-
-        if (!response.ok) {
-            return res.status(401).json({ error: "Please sign in again." });
-        }
-
-        const user = await response.json();
-
-        const params = new URLSearchParams({
-            select: "user_id",
-            user_id: `eq.${user.id}`,
-            limit: "1"
-        });
-
-        const admins = await supabaseRequest(
-            `/rest/v1/admin_users?${params.toString()}`
-        );
-
-        if (!Array.isArray(admins) || admins.length === 0) {
-            return res.status(403).json({
-                error: "Administrator access denied."
-            });
-        }
-
-        req.adminUser = user;
-        next();
-
-    } catch (error) {
-        console.error("Admin verification error:", error);
-        return res.status(500).json({
-            error: "Unable to verify administrator access."
-        });
-    }
-}
-
-
-/* ADMIN LOGIN */
-app.post("/api/admin/login", async (req, res) => {
-    try {
-        const { email, password } = req.body || {};
-
-        if (
-            typeof email !== "string" ||
-            typeof password !== "string" ||
-            !email.trim() ||
-            !password
-        ) {
-            return res.status(400).json({
-                error: "Enter your email and password."
-            });
-        }
-
-        const response = await fetch(
-            `${SUPABASE_URL}/auth/v1/token?grant_type=password`,
-            {
-                method: "POST",
-                headers: {
-                    apikey: SUPABASE_SECRET_KEY,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    email: email.trim(),
-                    password
-                })
-            }
-        );
-
-        const data = await response.json();
-
-        if (!response.ok || !data.access_token || !data.user) {
-            return res.status(401).json({
-                error: "Incorrect email or password."
-            });
-        }
-
-        const params = new URLSearchParams({
-            select: "user_id",
-            user_id: `eq.${data.user.id}`,
-            limit: "1"
-        });
-
-        const admins = await supabaseRequest(
-            `/rest/v1/admin_users?${params.toString()}`
-        );
-
-        if (!Array.isArray(admins) || admins.length === 0) {
-            return res.status(403).json({
-                error: "This account is not an administrator."
-            });
-        }
-
-        return res.json({
-            success: true,
-            access_token: data.access_token,
-            refresh_token: data.refresh_token,
-            email: data.user.email
-        });
-
-    } catch (error) {
-        console.error("Admin login error:", error);
-        return res.status(500).json({
-            error: "Administrator login is unavailable."
-        });
-    }
-});
-
-
-/* LIST BOOKS */
-app.get("/api/admin/books", verifyAdmin, async (req, res) => {
-    try {
-        const books = await supabaseRequest(
-            "/rest/v1/books?select=*&order=created_at.desc"
-        );
-
-        return res.json(books);
-
-    } catch (error) {
-        console.error("Admin books error:", error);
-        return res.status(500).json({
-            error: "Unable to retrieve books."
-        });
-    }
-});
-
-
-/* UPLOAD BOOK PDF OR COVER */
-app.post(
-    "/api/admin/upload",
-    verifyAdmin,
-    express.raw({
-        type: () => true,
-        limit: "50mb"
-    }),
-    async (req, res) => {
-        try {
-            const bucket = req.query.bucket;
-            const filename = req.headers["x-file-name"];
-            const contentType = req.headers["content-type"];
-
-            if (!["his-story-books", "his-story-covers"].includes(bucket)) {
-                return res.status(400).json({
-                    error: "Invalid storage location."
-                });
-            }
-
-            if (
-                typeof filename !== "string" ||
-                !Buffer.isBuffer(req.body) ||
-                !req.body.length
-            ) {
-                return res.status(400).json({
-                    error: "No file was received."
-                });
-            }
-
-            const extension = filename.split(".").pop().toLowerCase();
-
-            const validPDF =
-                bucket === "his-story-books" &&
-                extension === "pdf" &&
-                contentType === "application/pdf";
-
-            const validCover =
-                bucket === "his-story-covers" &&
-                (
-                    (extension === "png" && contentType === "image/png") ||
-                    (["jpg", "jpeg"].includes(extension) &&
-                        contentType === "image/jpeg") ||
-                    (extension === "webp" && contentType === "image/webp")
-                );
-
-            if (!validPDF && !validCover) {
-                return res.status(400).json({
-                    error: "This file type is not allowed."
-                });
-            }
-
-            const safeName = filename
-                .replace(/[^a-zA-Z0-9._-]/g, "_")
-                .slice(-100);
-
-            const uniqueName =
-                `admin/${Date.now()}-${Math.random().toString(36).slice(2)}-${safeName}`;
-
-            const uploadResponse = await fetch(
-                `${SUPABASE_URL}/storage/v1/object/${bucket}/${uniqueName}`,
-                {
-                    method: "POST",
-                    headers: {
-                        apikey: SUPABASE_SECRET_KEY,
-                        "Content-Type": contentType,
-                        "x-upsert": "false"
-                    },
-                    body: req.body
-                }
-            );
-
-            const uploadData = await uploadResponse.json();
-
-            if (!uploadResponse.ok) {
-                console.error("Storage upload error:", uploadData);
-                return res.status(400).json({
-                    error: "File upload failed."
-                });
-            }
-
-            return res.json({
-                success: true,
-                path: uniqueName
-            });
-
-        } catch (error) {
-            console.error("Admin upload error:", error);
-            return res.status(500).json({
-                error: "Unable to upload this file."
-            });
-        }
-    }
-);
-
-
-/* ADD BOOK */
-app.post("/api/admin/books", verifyAdmin, async (req, res) => {
-    try {
-        const {
-            title,
-            description,
-            category,
-            price_ghs,
-            pdf_path,
-            cover_path,
-            is_published
-        } = req.body || {};
-
-        if (
-            typeof title !== "string" ||
-            !title.trim() ||
-            typeof category !== "string" ||
-            !["history", "stories"].includes(category) ||
-            typeof price_ghs !== "number" ||
-            !Number.isFinite(price_ghs) ||
-            price_ghs <= 0 ||
-            typeof pdf_path !== "string" ||
-            !pdf_path.startsWith("admin/")
-        ) {
-            return res.status(400).json({
-                error: "Provide a title, category, valid price and uploaded PDF."
-            });
-        }
-
-        if (
-            cover_path &&
-            (typeof cover_path !== "string" ||
-                !cover_path.startsWith("admin/"))
-        ) {
-            return res.status(400).json({
-                error: "Invalid cover file."
-            });
-        }
-
-        const result = await supabaseRequest("/rest/v1/books", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                Prefer: "return=representation"
-            },
-            body: JSON.stringify({
-                title: title.trim(),
-                description: description || null,
-                category,
-                price_ghs,
-                pdf_path,
-                cover_path: cover_path || null,
-                is_published: Boolean(is_published)
-            })
-        });
-
-        return res.status(201).json({
-            success: true,
-            book: result[0]
-        });
-
-    } catch (error) {
-        console.error("Add book error:", error);
-        return res.status(500).json({
-            error: "Unable to add this book."
-        });
-    }
-});
-
-
-/* EDIT BOOK */
-app.patch("/api/admin/books/:id", verifyAdmin, async (req, res) => {
-    try {
-        const allowedFields = [
-            "title",
-            "description",
-            "category",
-            "price_ghs",
-            "pdf_path",
-            "cover_path",
-            "is_published"
-        ];
-
-        const updates = {};
-
-        for (const field of allowedFields) {
-            if (Object.prototype.hasOwnProperty.call(req.body || {}, field)) {
-                updates[field] = req.body[field];
-            }
-        }
-
-        if (
-            Object.keys(updates).length === 0 ||
-            (updates.title !== undefined &&
-                (typeof updates.title !== "string" || !updates.title.trim())) ||
-            (updates.category !== undefined &&
-                !["history", "stories"].includes(updates.category)) ||
-            (updates.price_ghs !== undefined &&
-                (!Number.isFinite(updates.price_ghs) || updates.price_ghs <= 0)) ||
-            (updates.pdf_path !== undefined &&
-                (typeof updates.pdf_path !== "string" ||
-                    !updates.pdf_path.startsWith("admin/"))) ||
-            (updates.cover_path !== undefined &&
-                updates.cover_path !== null &&
-                (typeof updates.cover_path !== "string" ||
-                    !updates.cover_path.startsWith("admin/")))
-        ) {
-            return res.status(400).json({
-                error: "The book information is invalid."
-            });
-        }
-
-        if (updates.title !== undefined) {
-            updates.title = updates.title.trim();
-        }
-
-        updates.updated_at = new Date().toISOString();
-
-        const result = await supabaseRequest(
-            `/rest/v1/books?id=eq.${encodeURIComponent(req.params.id)}`,
-            {
-                method: "PATCH",
-                headers: {
-                    "Content-Type": "application/json",
-                    Prefer: "return=representation"
-                },
-                body: JSON.stringify(updates)
-            }
-        );
-
-        if (!result.length) {
-            return res.status(404).json({
-                error: "Book not found."
-            });
-        }
-
-        return res.json({
-            success: true,
-            book: result[0]
-        });
-
-    } catch (error) {
-        console.error("Edit book error:", error);
-        return res.status(500).json({
-            error: "Unable to update this book."
-        });
-    }
-});
-
-
-/* DELETE BOOK */
-app.delete("/api/admin/books/:id", verifyAdmin, async (req, res) => {
-    try {
-        const params = new URLSearchParams({
-            select: "id,pdf_path,cover_path",
-            id: `eq.${req.params.id}`
-        });
-
-        const books = await supabaseRequest(
-            `/rest/v1/books?${params.toString()}`
-        );
-
-        if (!books.length) {
-            return res.status(404).json({
-                error: "Book not found."
-            });
-        }
-
-        const book = books[0];
-
-        await supabaseRequest(
-            `/rest/v1/books?id=eq.${encodeURIComponent(req.params.id)}`,
-            { method: "DELETE" }
-        );
-
-        const files = [];
-
-        if (book.pdf_path) {
-            files.push(book.pdf_path);
-        }
-
-        if (book.cover_path) {
-            files.push(book.cover_path);
-        }
-
-        const storageFiles = [
-            {
-                bucket: "his-story-books",
-                paths: files.filter(path => path === book.pdf_path && path)
-            },
-            {
-                bucket: "his-story-covers",
-                paths: files.filter(path => path === book.cover_path && path)
-            }
-        ];
-
-        for (const item of storageFiles) {
-            if (item.paths.length) {
-                await supabaseRequest(
-                    `/storage/v1/object/${item.bucket}`,
-                    {
-                        method: "DELETE",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({
-                            prefixes: item.paths
-                        })
-                    }
-                );
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: "Book deleted."
-        });
-
-    } catch (error) {
-        console.error("Delete book error:", error);
-        return res.status(500).json({
-            error: "Unable to delete this book."
-        });
-    }
-});
-
-
-/* =========================================
-   END ADMINISTRATOR API
-========================================= */
-
-/* Start the server */
-app.listen(PORT, () => {
-    console.log(`His-Story server running on port ${PORT}`);
 });

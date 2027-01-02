@@ -129,7 +129,7 @@ function getCoverUrl(coverPath) {
 app.get("/api/books", async (req, res) => {
     try {
         const params = new URLSearchParams({
-            select: "id,title,description,price_ghs,cover_path",
+            select: "id,title,description,price_ghs,cover_path,category",
             is_published: "eq.true",
             order: "created_at.asc"
         });
@@ -143,9 +143,20 @@ app.get("/api/books", async (req, res) => {
             title: book.title,
             description: book.description,
             price_ghs: book.price_ghs,
+            category: book.category,
             cover_url: getCoverUrl(book.cover_path)
         }));
 
+        return res.json(catalogue);
+
+    } catch (error) {
+        console.error("Catalogue error:", error);
+
+        return res.status(500).json({
+            error: "Unable to load the book catalogue."
+        });
+    }
+});
         return res.json(catalogue);
 
     } catch (error) {

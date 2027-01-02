@@ -1,106 +1,166 @@
+
 const express = require("express");
 const path = require("path");
-const fs = require("fs");
 
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-const SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
-
-console.log(
-    "Paystack key loaded:",
-    SECRET_KEY ? "YES" : "NO"
-);
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-app.use(express.static(path.join(__dirname, "public")));
+console.log("Paystack configured:", PAYSTACK_SECRET_KEY ? "YES" : "NO");
+console.log("Supabase configured:", SUPABASE_URL && SUPABASE_SECRET_KEY ? "YES" : "NO");
 
-
-/* =========================
-   HOME PAGE
-========================= */
-
-app.get("/", (req, res) => {
-    res.sendFile(
-        path.join(__dirname, "public", "index.html")
-    );
+/* Block direct public access to paid PDF files */
+app.use((req, res, next) => {
+    if (req.path.toLowerCase().endsWith(".pdf")) {
+        return res.status(403).send("This book requires a verified purchase.");
+    }
+    next();
 });
 
+/* Serve public website files */
+app.use(express.static(path.join(__dirname, "public")));
 
-/* =========================
-   BOOK CATALOGUE
-========================= */
+/* Homepage */
+app.get("/", (req, res) => {
+    res.sendFile(path.join(__dirname, "public", "index.html"));
+});
 
-const BOOKS = {
-
-    shadow: {
-        name: "The Boy Who Sold His Shadow",
-        amount: 2200,
-        price: "GH¢22",
-        file: "The_Boy_Who_Sold_His_Shadow_Illustrated.pdf"
-    },
-
-    village: {
-        name: "The Village That Forgot Its Name",
-        amount: 2100,
-        price: "GH¢21",
-        file: "The_Village_That_Forgot_Its_Name_FINAL.pdf"
-    },
-
-    nkrumah: {
-        name: "The History of Osagyefo Dr. Kwame Nkrumah",
-        amount: 2800,
-        price: "GH¢28",
-        file: "the_history_of_osagyefo_dr_kwame_nkrumah.pdf"
-    },
-
-    ghana: {
-        name: "The History of Ghana",
-        amount: 2600,
-        price: "GH¢26",
-        file: "the_history_of_ghana.pdf"
-    },
-
-    emptyThrone: {
-        name: "The Empty Throne",
-        amount: 2300,
-        price: "GH¢23",
-        file: "The_Empty_Throne_His-Story.pdf"
-    },
-
-    worldWar2: {
-        name: "The History of World War II",
-        amount: 2600,
-        price: "GH¢26",
-        file: "The_History_of_World_War_II_His-Story.pdf"
-    },
-
-    villageWithoutChildren: {
-        name: "The Village Without Children",
-        amount: 2300,
-        price: "GH¢23",
-        file: "The_Village_Without_Children_His-Story.pdf"
-    },
-ancientEgypt: {
-    name: "The History of Ancient Egypt – Volume One",
-    amount: 3500,
-    price: "GH¢35",
-    file: "The_History_of_Ancient_Egypt_Volume_One.pdf"
-}
+/* Existing purchase button IDs and their exact database titles */
+const BOOK_TITLES = {
+    shadow: "The Boy Who Sold His Shadow",
+    village: "The Village That Forgot Its Name",
+    nkrumah: "The History of Osagyefo Dr. Kwame Nkrumah",
+    ghana: "The History of Ghana",
+    emptyThrone: "The Empty Throne",
+    worldWar2: "The History of World War II",
+    villageWithoutChildren: "The Village Without Children",
+    ancientEgypt: "The History of Ancient Egypt – Volume One"
 };
 
+/*
+  Supabase helper.
+  The sb_secret_ key is used ONLY in the apikey header.
+  It is never sent to the browser.
+*/
+async function supabaseRequest(endpoint, options = {}) {
+    if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+        throw new Error("Supabase configuration is missing.");
+    }
 
-/* =========================
-   INITIALIZE PAYSTACK
-========================= */
+    const response = await fetch(`${SUPABASE_URL}${endpoint}`, {
+        ...options,
+        headers: {
+            apikey: SUPABASE_SECRET_KEY,
+            ...(options.headers || {})
+        }
+    });
 
-app.post("/api/initialize", async (req, res) => {
+    const responseText = await response.text();
 
+    let data = null;
+
+    if (responseText) {
+        try {
+            data = JSON.parse(responseText);
+        } catch {
+            data = responseText;
+        }
+    }
+
+    if (!response.ok) {
+        console.error("Supabase error:", response.status, data);
+        throw new Error("Supabase request failed.");
+    }
+
+    return data;
+}
+
+/* Find a published book using its exact title */
+async function getPublishedBookByTitle(title) {
+    const params = new URLSearchParams({
+        select: "id,title,description,price_ghs,pdf_path,cover_path,is_published",
+        title: `eq.${title}`,
+        is_published: "eq.true",
+        limit: "1"
+    });
+
+    const books = await supabaseRequest(
+        `/rest/v1/books?${params.toString()}`
+    );
+
+    return Array.isArray(books) && books.length ? books[0] : null;
+}
+
+/* Find a published book using its database ID */
+async function getPublishedBookById(id) {
+    const params = new URLSearchParams({
+        select: "id,title,description,price_ghs,pdf_path,cover_path,is_published",
+        id: `eq.${id}`,
+        is_published: "eq.true",
+        limit: "1"
+    });
+
+    const books = await supabaseRequest(
+        `/rest/v1/books?${params.toString()}`
+    );
+
+    return Array.isArray(books) && books.length ? books[0] : null;
+}
+
+/* Generate public cover image URLs */
+function getCoverUrl(coverPath) {
+    if (!coverPath) return null;
+
+    const safePath = coverPath
+        .split("/")
+        .map(segment => encodeURIComponent(segment))
+        .join("/");
+
+    return `${SUPABASE_URL}/storage/v1/object/public/his-story-covers/${safePath}`;
+}
+
+/* Public book catalogue */
+app.get("/api/books", async (req, res) => {
     try {
+        const params = new URLSearchParams({
+            select: "id,title,description,price_ghs,cover_path",
+            is_published: "eq.true",
+            order: "created_at.asc"
+        });
 
-        if (!SECRET_KEY) {
+        const books = await supabaseRequest(
+            `/rest/v1/books?${params.toString()}`
+        );
+
+        const catalogue = books.map(book => ({
+            id: book.id,
+            title: book.title,
+            description: book.description,
+            price_ghs: book.price_ghs,
+            cover_url: getCoverUrl(book.cover_path)
+        }));
+
+        return res.json(catalogue);
+
+    } catch (error) {
+        console.error("Catalogue error:", error);
+
+        return res.status(500).json({
+            error: "Unable to load the book catalogue."
+        });
+    }
+});
+
+/* Initialize Paystack payment */
+app.post("/api/initialize", async (req, res) => {
+    try {
+        if (!PAYSTACK_SECRET_KEY) {
             return res.status(500).json({
                 error: "Payment system is not configured."
             });
@@ -108,42 +168,47 @@ app.post("/api/initialize", async (req, res) => {
 
         const { email, bookId } = req.body;
 
-        if (!email) {
+        if (
+            typeof email !== "string" ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+        ) {
             return res.status(400).json({
-                error: "Email is required."
+                error: "Please provide a valid email address."
             });
         }
 
-        if (!bookId || !BOOKS[bookId]) {
+        if (!bookId || !BOOK_TITLES[bookId]) {
             return res.status(400).json({
                 error: "Invalid book selected."
             });
         }
 
-        const book = BOOKS[bookId];
+        const book = await getPublishedBookByTitle(BOOK_TITLES[bookId]);
+
+        if (!book || !book.pdf_path || Number(book.price_ghs) <= 0) {
+            return res.status(404).json({
+                error: "This book is currently unavailable."
+            });
+        }
+
+        const amountInPesewas = Math.round(Number(book.price_ghs) * 100);
 
         const response = await fetch(
             "https://api.paystack.co/transaction/initialize",
             {
                 method: "POST",
-
                 headers: {
-                    "Authorization": `Bearer ${SECRET_KEY}`,
+                    Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
                     "Content-Type": "application/json"
                 },
-
                 body: JSON.stringify({
-                    email: email,
-                    amount: book.amount,
+                    email: email.trim(),
+                    amount: amountInPesewas,
                     currency: "GHS",
-
-                    callback_url:
-                        "https://smartbio-books.onrender.com/api/download",
-
+                    callback_url: "https://smartbio-books.onrender.com/api/download",
                     metadata: {
-                        bookId: bookId,
-                        product: book.name,
-                        price: book.price
+                        bookId: book.id,
+                        product: book.title
                     }
                 })
             }
@@ -151,181 +216,145 @@ app.post("/api/initialize", async (req, res) => {
 
         const data = await response.json();
 
-        if (!response.ok || !data.status) {
-
-            console.error(
-                "Paystack initialize error:",
-                data
-            );
+        if (!response.ok || !data.status || !data.data) {
+            console.error("Paystack initialization error:", data);
 
             return res.status(400).json({
-                error:
-                    data.message ||
-                    "Unable to initialize payment."
+                error: data.message || "Unable to initialize payment."
             });
         }
 
         return res.json({
-            authorization_url:
-                data.data.authorization_url,
-
-            reference:
-                data.data.reference
+            authorization_url: data.data.authorization_url,
+            reference: data.data.reference
         });
 
     } catch (error) {
-
-        console.error(
-            "Initialize error:",
-            error
-        );
+        console.error("Initialize error:", error);
 
         return res.status(500).json({
-            error:
-                "Something went wrong while starting payment."
+            error: "Something went wrong while starting payment."
         });
-
     }
-
 });
 
-
-/* =========================
-   VERIFY PAYMENT & DOWNLOAD
-========================= */
-
+/* Verify payment and deliver the private PDF */
 app.get("/api/download", async (req, res) => {
-
     try {
-
-        if (!SECRET_KEY) {
-            return res.status(500).send(
-                "Payment system is not configured."
-            );
+        if (!PAYSTACK_SECRET_KEY) {
+            return res.status(500).send("Payment system is not configured.");
         }
 
         const reference = req.query.reference;
 
-        if (!reference) {
-            return res.status(400).send(
-                "Payment reference is missing."
-            );
+        if (!reference || typeof reference !== "string") {
+            return res.status(400).send("Payment reference is missing.");
         }
 
+        /* Verify transaction directly with Paystack */
         const response = await fetch(
             `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
             {
                 method: "GET",
-
                 headers: {
-                    "Authorization": `Bearer ${SECRET_KEY}`
+                    Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`
                 }
             }
         );
 
         const data = await response.json();
 
-        if (
-            !response.ok ||
-            !data.status ||
-            !data.data
-        ) {
-
-            console.error(
-                "Paystack verification error:",
-                data
-            );
-
-            return res.status(400).send(
-                "Unable to verify payment."
-            );
+        if (!response.ok || !data.status || !data.data) {
+            console.error("Paystack verification error:", data);
+            return res.status(400).send("Unable to verify payment.");
         }
 
         const transaction = data.data;
 
         if (transaction.status !== "success") {
-            return res.status(400).send(
-                "Payment was not successful."
-            );
+            return res.status(400).send("Payment was not successful.");
         }
 
         if (transaction.currency !== "GHS") {
-            return res.status(400).send(
-                "Invalid payment currency."
-            );
+            return res.status(400).send("Invalid payment currency.");
         }
 
-        const metadata = transaction.metadata || {};
-        const bookId = metadata.bookId;
+        /* Identify the purchased book */
+        const bookId = transaction.metadata?.bookId;
 
-        if (!bookId || !BOOKS[bookId]) {
-            return res.status(400).send(
-                "Book information is missing."
-            );
+        if (!bookId) {
+            return res.status(400).send("Book information is missing.");
         }
 
-        const book = BOOKS[bookId];
+        const book = await getPublishedBookById(bookId);
 
-        if (
-            Number(transaction.amount) !==
-            Number(book.amount)
-        ) {
+        if (!book || !book.pdf_path) {
+            return res.status(404).send("The purchased book could not be found.");
+        }
+
+        /* Confirm that the amount paid matches the current book price */
+        const expectedAmount = Math.round(Number(book.price_ghs) * 100);
+
+        if (Number(transaction.amount) !== expectedAmount) {
             return res.status(400).send(
                 "Payment amount does not match the book price."
             );
         }
 
-        const filePath = path.join(
-            __dirname,
-            "public",
-            book.file
+        /* Safely prepare the private storage file path */
+        const safePath = book.pdf_path
+            .split("/")
+            .map(segment => encodeURIComponent(segment))
+            .join("/");
+
+        /* Retrieve the PDF directly from the private Supabase bucket */
+        const pdfResponse = await fetch(
+            `${SUPABASE_URL}/storage/v1/object/his-story-books/${safePath}`,
+            {
+                method: "GET",
+                headers: {
+                    apikey: SUPABASE_SECRET_KEY
+                }
+            }
         );
 
-        if (!fs.existsSync(filePath)) {
-
-            console.error(
-                "Book file not found:",
-                filePath
-            );
-
+        if (!pdfResponse.ok) {
+            console.error("Private PDF retrieval failed:", pdfResponse.status);
             return res.status(404).send(
-                "The book file could not be found."
+                "The book file could not be retrieved."
             );
         }
 
-        console.log(
-            `Payment verified for: ${book.name}`
-        );
+        const fileBuffer = Buffer.from(await pdfResponse.arrayBuffer());
 
-        return res.download(
-            filePath,
-            book.file
+        if (!fileBuffer.length) {
+            return res.status(404).send("The book file is empty.");
+        }
+
+        const filename = path.basename(book.pdf_path)
+            .replace(/["\r\n]/g, "");
+
+        console.log(`Verified payment and delivered: ${book.title}`);
+
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename="${filename}"`
         );
+        res.setHeader("Content-Length", fileBuffer.length);
+
+        return res.send(fileBuffer);
 
     } catch (error) {
-
-        console.error(
-            "Download error:",
-            error
-        );
+        console.error("Download error:", error);
 
         return res.status(500).send(
             "Something went wrong while processing your download."
         );
-
     }
-
 });
 
-
-/* =========================
-   START SERVER
-========================= */
-
+/* Start the server */
 app.listen(PORT, () => {
-
-    console.log(
-        `His-Story server running on port ${PORT}`
-    );
-
+    console.log(`His-Story server running on port ${PORT}`);
 });

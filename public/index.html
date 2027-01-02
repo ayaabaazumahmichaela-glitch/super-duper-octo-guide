@@ -1236,7 +1236,147 @@ footer strong {
 
 
 <script>
+/* Load the published catalogue from Supabase */
+async function loadCatalogue() {
+    try {
+        const response = await fetch("/api/books");
 
+        if (!response.ok) {
+            throw new Error("Catalogue could not be loaded.");
+        }
+
+        const books = await response.json();
+
+        if (!Array.isArray(books) || books.length === 0) {
+            throw new Error("No published books were returned.");
+        }
+
+        const bookSettings = {
+            "The Boy Who Sold His Shadow": {
+                id: "shadow",
+                category: "stories"
+            },
+            "The Village That Forgot Its Name": {
+                id: "village",
+                category: "stories"
+            },
+            "The History of Osagyefo Dr. Kwame Nkrumah": {
+                id: "nkrumah",
+                category: "history"
+            },
+            "The History of Ghana": {
+                id: "ghana",
+                category: "history"
+            },
+            "The Empty Throne": {
+                id: "emptyThrone",
+                category: "stories"
+            },
+            "The History of World War II": {
+                id: "worldWar2",
+                category: "history"
+            },
+            "The Village Without Children": {
+                id: "villageWithoutChildren",
+                category: "stories"
+            },
+            "The History of Ancient Egypt – Volume One": {
+                id: "ancientEgypt",
+                category: "history"
+            }
+        };
+
+        const historyGrid =
+            document.querySelector("#history .book-grid");
+
+        const storiesGrid =
+            document.querySelector("#stories .book-grid");
+
+        if (!historyGrid || !storiesGrid) {
+            throw new Error("Book sections could not be found.");
+        }
+
+        const historyCards = [];
+        const storyCards = [];
+
+        books.forEach(function(book) {
+            const settings = bookSettings[book.title];
+
+            if (!settings) return;
+
+            const card = document.createElement("div");
+            card.className = "book-card";
+
+            const cover = document.createElement("div");
+            cover.className = "cover";
+
+            const image = document.createElement("img");
+            image.alt = book.title;
+            image.loading = "lazy";
+
+            if (book.cover_url) {
+                image.src = book.cover_url;
+            }
+
+            cover.appendChild(image);
+
+            const title = document.createElement("h3");
+            title.textContent = book.title;
+
+            const price = document.createElement("div");
+            price.className = "price";
+            price.textContent =
+                "GH¢" + Number(book.price_ghs).toString();
+
+            const email = document.createElement("input");
+            email.type = "email";
+            email.id = settings.id + "Email";
+            email.placeholder = "Enter your email";
+
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "buy-btn";
+            button.textContent =
+                "Buy " + book.title + " — " + price.textContent;
+
+            button.addEventListener("click", function() {
+                buyBook(settings.id);
+            });
+
+            const message = document.createElement("div");
+            message.className = "message";
+            message.id = settings.id + "Message";
+
+            card.appendChild(cover);
+            card.appendChild(title);
+            card.appendChild(price);
+            card.appendChild(email);
+            card.appendChild(button);
+            card.appendChild(message);
+
+            if (settings.category === "history") {
+                historyCards.push(card);
+            } else {
+                storyCards.push(card);
+            }
+        });
+
+        if (historyCards.length + storyCards.length !== 8) {
+            throw new Error("Not all eight books were matched.");
+        }
+
+        historyGrid.replaceChildren(...historyCards);
+        storiesGrid.replaceChildren(...storyCards);
+
+        console.log("HIS-STORY catalogue loaded from Supabase.");
+
+    } catch (error) {
+        console.error("Catalogue loading error:", error);
+        console.log("Keeping the original bookstore catalogue.");
+    }
+}
+
+loadCatalogue();
 function showPage(pageId) {
 
     const pages =
